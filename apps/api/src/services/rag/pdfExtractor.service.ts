@@ -113,6 +113,8 @@ export async function extractPdfFromBuffer(
       CanvasFactory: NodeCanvasFactory as unknown as new (params: unknown) => object,
       useSystemFonts: true,
       disableFontFace: true,
+      disableAutoFetch: true,
+      verbosity: 0,
     });
     pdf = await loadingTask.promise;
 
@@ -147,27 +149,35 @@ export async function extractPdfFromBuffer(
 
     for (let pageNumber = 1; pageNumber <= totalPages; pageNumber += 1) {
       const page = await pdf.getPage(pageNumber);
-      const content = await page.getTextContent();
-      const strings = content.items
-        .map((item) => ('str' in item ? item.str : ''))
-        .filter(Boolean);
-      const cleanedPageText = cleanExtractedText(strings.join(' '));
-      const readableAlnum = countReadableAlnum(cleanedPageText);
+      try {
+        const content = await page.getTextContent();
+        const strings = content.items
+          .map((item) => ('str' in item ? item.str : ''))
+          .filter(Boolean);
+        const cleanedPageText = cleanExtractedText(strings.join(' '));
+        const readableAlnum = countReadableAlnum(cleanedPageText);
 
-      if (readableAlnum >= MIN_SELECTABLE_PAGE_ALNUM) {
-        textPagesCount += 1;
-        pages.push({
-          pageNumber,
-          text: cleanedPageText,
-          extractionSource: 'pdf-text',
-        });
-      } else {
-        scannedPageNumbers.push(pageNumber);
-        pages.push({
-          pageNumber,
-          text: cleanedPageText,
-          extractionSource: 'pdf-text',
-        });
+        if (readableAlnum >= MIN_SELECTABLE_PAGE_ALNUM) {
+          textPagesCount += 1;
+          pages.push({
+            pageNumber,
+            text: cleanedPageText,
+            extractionSource: 'pdf-text',
+          });
+        } else {
+          scannedPageNumbers.push(pageNumber);
+          pages.push({
+            pageNumber,
+            text: cleanedPageText,
+            extractionSource: 'pdf-text',
+          });
+        }
+      } finally {
+        try {
+          page.cleanup();
+        } catch {
+          // Ignore cleanup errors on disposed page
+        }
       }
 
       if (pageNumber % 5 === 0 || pageNumber === totalPages) {

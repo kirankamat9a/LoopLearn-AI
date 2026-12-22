@@ -6,10 +6,10 @@ import { createWorker, type Worker } from 'tesseract.js';
 
 export const MIN_SELECTABLE_PAGE_ALNUM = 25;
 export const MIN_OCR_PAGE_ALNUM = 10;
-export const DEFAULT_OCR_BATCH_SIZE = 4;
-export const MAX_OCR_WORKER_CONCURRENCY = 3;
-const MIN_RENDER_TARGET_PX = 1500;
-const MAX_RENDER_DIMENSION_PX = 2200;
+export const DEFAULT_OCR_BATCH_SIZE = 1;
+export const MAX_OCR_WORKER_CONCURRENCY = 1;
+const MIN_RENDER_TARGET_PX = 1200;
+const MAX_RENDER_DIMENSION_PX = 1600;
 
 export interface NodeCanvasAndContext {
   canvas: Canvas;
@@ -123,8 +123,8 @@ async function renderPdfPageToPng(
   const baseViewport = page.getViewport({ scale: 1.0 });
   const maxBaseDim = Math.max(baseViewport.width, baseViewport.height, 1);
   const scale = Math.max(
-    1.5,
-    Math.min(2.2, Math.max(MIN_RENDER_TARGET_PX / maxBaseDim, Math.min(2.0, MAX_RENDER_DIMENSION_PX / maxBaseDim))),
+    1.15,
+    Math.min(1.65, Math.max(MIN_RENDER_TARGET_PX / maxBaseDim, Math.min(1.65, MAX_RENDER_DIMENSION_PX / maxBaseDim))),
   );
   const viewport = page.getViewport({ scale });
 
@@ -183,8 +183,8 @@ export async function runOcrOnPdfPages(
     return { results, unreadablePages };
   }
 
-  const batchSize = Math.max(1, Math.min(8, options.batchSize ?? DEFAULT_OCR_BATCH_SIZE));
-  const workerCount = Math.max(1, Math.min(MAX_OCR_WORKER_CONCURRENCY, pageNumbers.length));
+  const batchSize = 1;
+  const workerCount = 1;
   const cachePath = path.join(os.tmpdir(), 'looplearn-tesseract-cache');
 
   const workers: Worker[] = [];
@@ -202,98 +202,90 @@ export async function runOcrOnPdfPages(
       workers.push(worker);
     }
 
-    const totalBatches = Math.ceil(pageNumbers.length / batchSize);
+    const totalBatches = pageNumbers.length;
+    const worker = workers[0];
     let processedCount = 0;
     let confidenceSum = 0;
     let confidenceCount = 0;
 
-    for (let batchIdx = 0; batchIdx < totalBatches; batchIdx += 1) {
-      const slice = pageNumbers.slice(batchIdx * batchSize, (batchIdx + 1) * batchSize);
+    // Process strictly 1 page at a time to keep RAM well under Render's 512 MB limit:
+    // render 1 page -> recognize -> immediately release canvas & PNG buffer -> yield event loop
+    for (let pageIdx = 0; pageIdx < pageNumbers.length; pageIdx += batchSize) {
+      const pageNumber = pageNumbers[pageIdx];
       const factory = new NodeCanvasFactory();
+      let png: Buffer | null = null;
+      let renderError: string | undefined;
 
-      // Render pages cleanly one at a time inside the batch to keep canvas heap bounded
-      const renderedBatch: Array<{
-        pageNumber: number;
-        png?: Buffer;
-        renderError?: string;
-      }> = [];
-
-      for (const pageNumber of slice) {
-        try {
-          const png = await renderPdfPageToPng(pdf, pageNumber, factory);
-          renderedBatch.push({ pageNumber, png });
-        } catch (err) {
-          const reason = err instanceof Error ? err.message : 'Page rendering failed.';
-          renderedBatch.push({ pageNumber, renderError: reason });
-        }
-        await yieldEventLoop();
+      try {
+        png = await renderPdfPageToPng(pdf, pageNumber, factory);
+      } catch (err) {
+        renderError = err instanceof Error ? err.message : 'Page rendering failed.';
       }
 
-      // Recognize batch images in parallel across dedicated Tesseract Node worker threads
-      await Promise.all(
-        renderedBatch.map(async (item, idx) => {
-          if (!item.png || item.renderError) {
-            unreadablePages.push(item.pageNumber);
-            results.set(item.pageNumber, {
-              pageNumber: item.pageNumber,
-              text: '',
-              confidence: 0,
-              readable: false,
-              failureReason: item.renderError ?? 'Failed to render scanned page to image.',
+      if (!png || renderError) {
+        unreadablePages.push(pageNumber);
+        results.set(pageNumber, {
+          pageNumber,
+          text: '',
+          confidence: 0,
+          readable: false,
+          failureReason: renderError ?? 'Failed to render scanned page to image.',
+        });
+      } else {
+        try {
+          const ocrRes = await worker.recognize(png);
+          const cleaned = cleanExtractedText(ocrRes.data.text ?? '');
+          const alnum = countReadableAlnum(cleaned);
+          const confidence = Number((ocrRes.data.confidence ?? 0).toFixed(1));
+          const readable = alnum >= MIN_OCR_PAGE_ALNUM;
+
+          if (readable) {
+            confidenceSum += confidence;
+            confidenceCount += 1;
+            results.set(pageNumber, {
+              pageNumber,
+              text: cleaned,
+              confidence,
+              readable: true,
             });
           } else {
-            const worker = workers[idx % workers.length];
-            try {
-              const ocrRes = await worker.recognize(item.png);
-              const cleaned = cleanExtractedText(ocrRes.data.text ?? '');
-              const alnum = countReadableAlnum(cleaned);
-              const confidence = Number((ocrRes.data.confidence ?? 0).toFixed(1));
-              const readable = alnum >= MIN_OCR_PAGE_ALNUM;
-
-              if (readable) {
-                confidenceSum += confidence;
-                confidenceCount += 1;
-                results.set(item.pageNumber, {
-                  pageNumber: item.pageNumber,
-                  text: cleaned,
-                  confidence,
-                  readable: true,
-                });
-              } else {
-                unreadablePages.push(item.pageNumber);
-                results.set(item.pageNumber, {
-                  pageNumber: item.pageNumber,
-                  text: cleaned,
-                  confidence,
-                  readable: false,
-                  failureReason: 'No readable text detected on scanned page after OCR.',
-                });
-              }
-            } catch (err) {
-              const reason = err instanceof Error ? err.message : 'Tesseract recognition error.';
-              unreadablePages.push(item.pageNumber);
-              results.set(item.pageNumber, {
-                pageNumber: item.pageNumber,
-                text: '',
-                confidence: 0,
-                readable: false,
-                failureReason: reason,
-              });
-            }
+            unreadablePages.push(pageNumber);
+            results.set(pageNumber, {
+              pageNumber,
+              text: cleaned,
+              confidence,
+              readable: false,
+              failureReason: 'No readable text detected on scanned page after OCR.',
+            });
           }
-
-          processedCount += 1;
-          options.onProgress?.({
-            ocrPagesProcessed: processedCount,
-            ocrPagesTotal: pageNumbers.length,
-            currentPage: item.pageNumber,
-            currentBatch: batchIdx + 1,
-            totalBatches,
-            unreadablePages: [...unreadablePages].sort((a, b) => a - b),
+        } catch (err) {
+          const reason = err instanceof Error ? err.message : 'Tesseract recognition error.';
+          unreadablePages.push(pageNumber);
+          results.set(pageNumber, {
+            pageNumber,
+            text: '',
+            confidence: 0,
+            readable: false,
+            failureReason: reason,
           });
-        }),
-      );
+        } finally {
+          png = null;
+        }
+      }
 
+      processedCount += 1;
+      options.onProgress?.({
+        ocrPagesProcessed: processedCount,
+        ocrPagesTotal: pageNumbers.length,
+        currentPage: pageNumber,
+        currentBatch: pageIdx + 1,
+        totalBatches,
+        unreadablePages: [...unreadablePages].sort((a, b) => a - b),
+      });
+
+      if (processedCount % 5 === 0 && typeof globalThis.gc === 'function') {
+        globalThis.gc();
+      }
       await yieldEventLoop();
     }
 

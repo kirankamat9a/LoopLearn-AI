@@ -324,12 +324,21 @@ export function startPdfIngestionJob(params: {
   };
   ingestionJobs.set(jobId, initialJob);
 
+  let pdfBuffer: Buffer | null = params.buffer;
+  const fileSize = pdfBuffer.length;
+
   setImmediate(() => {
     void (async () => {
       try {
-        const extracted = await extractPdfFromBuffer(params.buffer, params.fileName, {
+        const activeBuffer = pdfBuffer;
+        pdfBuffer = null;
+        if (!activeBuffer) {
+          throw new AppError(400, 'EMPTY_PDF_FILE', 'Uploaded PDF buffer is unavailable.');
+        }
+
+        const extracted = await extractPdfFromBuffer(activeBuffer, params.fileName, {
           enableOcrFallback: true,
-          ocrBatchSize: params.ocrBatchSize,
+          ocrBatchSize: 1,
           onProgress: (p) => updateJob(jobId, p),
         });
 
@@ -337,7 +346,7 @@ export function startPdfIngestionJob(params: {
           ownerUid: params.ownerUid,
           title: extracted.title,
           fileName: params.fileName,
-          fileSize: params.buffer.length,
+          fileSize,
           folder: params.folder,
           sourceType: 'pdf',
           pageCount: extracted.pageCount,
