@@ -11,21 +11,30 @@ import { profileRouter } from './routes/profile.routes.js';
 import { ragRouter } from './routes/rag.routes.js';
 import { studentRouter } from './routes/student.routes.js';
 
+const PRODUCTION_ALLOWED_ORIGINS = ['https://loop-learn-ai.vercel.app'];
+
+function normalizeOrigin(origin: string): string {
+  return origin.trim().replace(/\/+$/, '');
+}
+
 export function createApp() {
   const app = express();
 
   app.use(helmet());
-  const configuredOrigins = env.CLIENT_ORIGIN.split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+  const configuredOrigins = new Set([
+    ...PRODUCTION_ALLOWED_ORIGINS,
+    ...env.CLIENT_ORIGIN.split(',').map(normalizeOrigin).filter(Boolean),
+  ]);
 
   app.use(
     cors({
       origin: (origin, callback) => {
         if (!origin) return callback(null, true);
+        const normalized = normalizeOrigin(origin);
         if (
-          configuredOrigins.includes(origin) ||
-          (env.NODE_ENV !== 'production' && /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin))
+          configuredOrigins.has(normalized) ||
+          (env.NODE_ENV !== 'production' &&
+            /^https?:\/\/(localhost|127\.0\.0\.1):\d+$/.test(normalized))
         ) {
           return callback(null, true);
         }
