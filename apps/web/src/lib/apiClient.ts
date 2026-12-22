@@ -75,29 +75,35 @@ async function parseApiError(response: Response): Promise<ApiRequestError> {
   );
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+interface ApiRequestInit extends RequestInit {
+  timeoutMs?: number;
+}
+
+async function request<T>(path: string, init: ApiRequestInit = {}): Promise<T> {
+  const { timeoutMs: customTimeoutMs, ...fetchInit } = init;
   const token = await getCurrentIdToken();
-  const headers = new Headers(init.headers);
-  if (!(init.body instanceof Blob) && !headers.has('Content-Type')) {
+  const headers = new Headers(fetchInit.headers);
+  if (!(fetchInit.body instanceof Blob) && !headers.has('Content-Type')) {
     headers.set('Content-Type', 'application/json');
   }
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const controller = !init.signal ? new AbortController() : null;
+  const controller = !fetchInit.signal ? new AbortController() : null;
   const timeoutMs =
-    init.body instanceof Blob || path.includes('/ask') || path.includes('/generate')
-      ? 90_000
-      : 20_000;
+    customTimeoutMs ??
+    (fetchInit.body instanceof Blob || path.includes('/ask') || path.includes('/generate')
+      ? 120_000
+      : 35_000);
   const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
 
   let response: Response;
   try {
     response = await fetch(`${API_BASE}${path}`, {
-      ...init,
+      ...fetchInit,
       headers,
-      signal: init.signal ?? controller?.signal,
+      signal: fetchInit.signal ?? controller?.signal,
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -132,6 +138,7 @@ export const apiClient = {
     if (options.generateEmbeddings === false) query.set('generateEmbeddings', 'false');
     return request<{ job: PdfIngestionJobStatus }>(`/api/rag/upload?${query.toString()}`, {
       method: 'POST',
+      timeoutMs: 180_000,
       headers: {
         'Content-Type': 'application/pdf',
         'X-File-Name': encodeURIComponent(file.name),
@@ -140,7 +147,9 @@ export const apiClient = {
     });
   },
   getRagJobStatus: (jobId: string) =>
-    request<{ job: PdfIngestionJobStatus }>(`/api/rag/jobs/${encodeURIComponent(jobId)}`),
+    request<{ job: PdfIngestionJobStatus }>(`/api/rag/jobs/${encodeURIComponent(jobId)}`, {
+      timeoutMs: 45_000,
+    }),
   ingestDocument: (body: IngestDocumentRequest) =>
     request<IngestDocumentResponse>('/api/rag/ingest', {
       method: 'POST',

@@ -242,11 +242,36 @@ export function PdfLearningWorkspace({
       setActiveJob(startedJob);
 
       let currentJob = startedJob;
+      let consecutivePollErrors = 0;
+      const MAX_CONSECUTIVE_POLL_ERRORS = 10;
+
       while (currentJob.stage !== 'completed' && currentJob.stage !== 'failed') {
-        await new Promise((resolve) => setTimeout(resolve, 550));
-        const polled = await apiClient.getRagJobStatus(currentJob.jobId);
-        currentJob = polled.job;
-        setActiveJob(currentJob);
+        await new Promise((resolve) => setTimeout(resolve, 1200));
+        try {
+          const polled = await apiClient.getRagJobStatus(currentJob.jobId);
+          consecutivePollErrors = 0;
+          currentJob = polled.job;
+          setActiveJob(currentJob);
+        } catch (pollErr) {
+          const isTransient =
+            (pollErr instanceof ApiRequestError &&
+              (pollErr.status === 408 || pollErr.status === 502 || pollErr.status === 503 || pollErr.status === 504)) ||
+            pollErr instanceof TypeError;
+
+          consecutivePollErrors += 1;
+          if (!isTransient || consecutivePollErrors >= MAX_CONSECUTIVE_POLL_ERRORS) {
+            throw pollErr;
+          }
+
+          setActiveJob((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  detail: `Processing continues on server (reconnecting poll ${consecutivePollErrors}/${MAX_CONSECUTIVE_POLL_ERRORS})...`,
+                }
+              : prev,
+          );
+        }
       }
 
       if (currentJob.stage === 'failed') {
