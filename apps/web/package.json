@@ -1,0 +1,39 @@
+{
+  "name": "@looplearn/web",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit"
+  },
+  "dependencies": {
+    "@looplearn/shared": "*",
+    "@react-three/drei": "^10.7.9",
+    "@react-three/fiber": "^9.8.2",
+    "@types/katex": "^0.16.8",
+    "firebase": "^11.4.0",
+    "framer-motion": "^15.0.1",
+    "gsap": "^3.12.7",
+    "katex": "^0.19.1",
+    "lucide-react": "^0.483.0",
+    "pdfjs-dist": "^5.0.375",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "react-router-dom": "^7.18.7",
+    "recharts": "^3.11.3",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "@types/three": "^0.187.0",
+    "@vitejs/plugin-react": "^4.3.4",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^5.8.2",
+    "vite": "^6.2.2"
+  }
+}
